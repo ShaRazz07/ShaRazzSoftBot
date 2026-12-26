@@ -1,0 +1,152 @@
+import os
+import time
+import telebot
+from telebot import types
+
+TOKEN = os.getenv("BOT_TOKEN")
+
+if not TOKEN:
+    raise RuntimeError("Не задан BOT_TOKEN")
+
+bot = telebot.TeleBot(TOKEN)
+
+# Тарифы
+PLANS = {
+    "week": ("7 дней", 99, 7 * 86400),
+    "month": ("30 дней", 249, 30 * 86400),
+    "three": ("90 дней", 599, 90 * 86400)
+}
+
+# Временное хранилище пользователей
+users = {}
+
+def get_user(user_id):
+    if user_id not in users:
+        users[user_id] = {
+            "trial_used": False,
+            "subscription": 0
+        }
+    return users[user_id]
+
+
+def main_menu():
+    keyboard = types.ReplyKeyboardMarkup(
+        resize_keyboard=True
+    )
+    keyboard.row("🎁 Бесплатный доступ")
+    keyboard.row("💎 Подписки", "👤 Мой профиль")
+    keyboard.row("ℹ️ Помощь")
+    return keyboard
+
+
+@bot.message_handler(commands=["start"])
+def start(message):
+    get_user(message.from_user.id)
+
+    bot.send_message(
+        message.chat.id,
+        "🌌 Добро пожаловать в ShaRazzSoft!\n\n"
+        "Игровой центр и полезные инструменты.\n"
+        "Выбери нужный раздел:",
+        reply_markup=main_menu()
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "🎁 Бесплатный доступ")
+def trial(message):
+    user = get_user(message.from_user.id)
+
+    if user["trial_used"]:
+        bot.send_message(
+            message.chat.id,
+            "Пробный период уже использован."
+        )
+        return
+
+    user["trial_used"] = True
+    user["subscription"] = time.time() + 86400
+
+    bot.send_message(
+        message.chat.id,
+        "🎉 Бесплатный доступ активирован!\n"
+        "Срок действия: 24 часа."
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "💎 Подписки")
+def subscriptions(message):
+    keyboard = types.InlineKeyboardMarkup()
+
+    for key, plan in PLANS.items():
+        name, price, duration = plan
+        keyboard.add(
+            types.InlineKeyboardButton(
+                f"{name} — {price} ₽",
+                callback_data=f"plan_{key}"
+            )
+        )
+
+    bot.send_message(
+        message.chat.id,
+        "💎 ТАРИФЫ SHA RAZZ SOFT\n\n"
+        "Выбери подходящую подписку:",
+        reply_markup=keyboard
+    )
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("plan_"))
+def choose_plan(call):
+    key = call.data.replace("plan_", "")
+    plan = PLANS.get(key)
+
+    if not plan:
+        return
+
+    name, price, duration = plan
+
+    bot.answer_callback_query(call.id)
+
+    bot.send_message(
+        call.message.chat.id,
+        f"Выбран тариф: {name}\n"
+        f"Стоимость: {price} ₽\n\n"
+        "Для оплаты свяжитесь с поддержкой.\n"
+        "Автоматическое зачисление пока не подключено."
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "👤 Мой профиль")
+def profile(message):
+    user = get_user(message.from_user.id)
+    remaining = max(
+        0,
+        int(user["subscription"] - time.time())
+    )
+
+    if remaining:
+        status = f"Активен, осталось {remaining // 3600} ч."
+    else:
+        status = "Неактивен"
+
+    bot.send_message(
+        message.chat.id,
+        f"👤 ТВОЙ ПРОФИЛЬ\n\n"
+        f"ID: {message.from_user.id}\n"
+        f"Подписка: {status}\n"
+        f"Пробный период: "
+        f"{'использован' if user['trial_used'] else 'доступен'}"
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "ℹ️ Помощь")
+def help_message(message):
+    bot.send_message(
+        message.chat.id,
+        "🌌 ShaRazzSoft\n\n"
+        "По вопросам работы сервиса обращайтесь "
+        "в службу поддержки."
+    )
+
+
+print("ShaRazzSoft запущен!")
+bot.infinity_polling()
